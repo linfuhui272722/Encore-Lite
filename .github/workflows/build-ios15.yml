@@ -1,0 +1,107 @@
+name: Build Encore-Lite (iPadOS 15.5 Experimental)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-ios15:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect macOS toolchain
+        run: |
+          mkdir -p build-logs
+          {
+            sw_vers
+            uname -m
+            xcodebuild -version || true
+            xcrun --show-sdk-path
+            swiftc --version
+            clang --version
+            python3 --version
+            df -h
+          } | tee build-logs/00-env.txt
+
+      - name: Install dependencies (opus, ldid, ipsw, numpy)
+        run: |
+          brew install opus ldid blacktop/tap/ipsw
+          python3 -m pip install --break-system-packages numpy || pip3 install numpy
+          OPUS_PREFIX="$(brew --prefix opus)"
+          echo "ENCORE_OPUS_PREFIX=$OPUS_PREFIX" >> "$GITHUB_ENV"
+          echo "OPUS_PREFIX=$OPUS_PREFIX"
+
+      - name: Extract iPadOS 15.5 (19F77, iPad13,16) dyld_shared_cache
+        run: |
+          set -euo pipefail
+          mkdir -p build/ios16-cache
+          IPSW_URL="$(curl -fsSL 'https://api.ipsw.me/v4/ipsw/iPad13,16/19F77' | python3 -c 'import sys,json; print(json.load(sys.stdin)["url"])')"
+          echo "IPSW_URL=$IPSW_URL" | tee build-logs/01-ipsw.txt
+          ipsw extract --dyld --remote --output build/ios16-cache "$IPSW_URL" 2>&1 | tee -a build-logs/01-ipsw.txt
+          find build/ios16-cache -maxdepth 3 -ls | tee -a build-logs/01-ipsw.txt
+          MAIN_CACHE="$(find build/ios16-cache -type f -name 'dyld_shared_cache_arm64e' | head -n 1)"
+          if [ -z "$MAIN_CACHE" ]; then
+            MAIN_CACHE="$(find build/ios16-cache -type f -name 'dyld_shared_cache_arm64*' ! -name '*.*' | head -n 1)"
+          fi
+          echo "MAIN_CACHE=$MAIN_CACHE" | tee -a build-logs/01-ipsw.txt
+          CACHE_DIR="$(dirname "$MAIN_CACHE")"
+          if [ "$(basename "$MAIN_CACHE")" != "dyld_shared_cache_arm64" ]; then
+            ln -sf "$(basename "$MAIN_CACHE")" "$CACHE_DIR/dyld_shared_cache_arm64"
+          fi
+          if [ "$CACHE_DIR" != "build/ios16-cache" ]; then
+            ln -sf "$PWD/$CACHE_DIR/dyld_shared_cache_arm64" "$PWD/build/ios16-cache/dyld_shared_cache_arm64"
+            for sub in "$CACHE_DIR"/dyld_shared_cache_arm64e.*; do
+              [ -e "$sub" ] && ln -sf "$PWD/$sub" "$PWD/build/ios16-cache/$(basename "$sub")"
+            done
+          fi
+          echo "CACHE_PATH=$PWD/$MAIN_CACHE" >> "$GITHUB_ENV"
+
+      - name: Build EncoreApps16 (iOS 15.5 baseline)
+        id: build_lite
+        continue-on-error: true
+        run: |
+          python3 scripts/build_lite.py --cache "$CACHE_PATH" 2>&1 | tee build-logs/02-build-lite.txt
+          exit ${PIPESTATUS[0]}
+
+      - name: Build companion libraries & Sileo .deb
+        if: steps.build_lite.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          for sc in \
+            scripts/build_observation.py \
+            scripts/build_synchronization.py \
+            scripts/build_uikit.py \
+            scripts/build_image_playground.py \
+            scripts/build_contact_provider.py \
+            scripts/build_widget_memory.py \
+            scripts/build_sdk_catalog.py; do
+            if [ -f "$sc" ]; then
+              echo "=== Running $sc ===" | tee -a build-logs/03-companions.txt
+              python3 "$sc" 2>&1 | tee -a build-logs/03-companions.txt || true
+            fi
+          done
+          python3 tweak/build.py 2>&1 | tee build-logs/04-tweak-deb.txt
+          exit ${PIPESTATUS[0]}
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios15-build-logs
+          path: build-logs/
+          retention-days: 14
+
+      - name: Upload built packages
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios15-encore-lite-packages
+          path: |
+            build/tweak/*.deb
+            build/mobile/EncoreApps16.dylib
+          if-no-files-found: ignore
+          retention-days: 14

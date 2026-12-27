@@ -12,7 +12,7 @@ def target_platform(path, device=False, *, preserve_minimum=False):
     for _ in range(struct.unpack_from('<I', data, 16)[0]):
         command, size = struct.unpack_from('<II', data, offset)
         if command == 0x32:  # LC_BUILD_VERSION
-            platform, minimum = (2, 0x100000) if device else (1, 0xd0000)
+            platform, minimum = (2, 0x0f0000) if device else (1, 0xd0000)
             if preserve_minimum:
                 minimum, = struct.unpack_from('<I', data, offset + 12)
             struct.pack_into('<II', data, offset + 8, platform, minimum)

@@ -57,7 +57,7 @@ def device(sources, name, *flags, entitlements=None, architectures=('arm64',)):
     parts = []
     for architecture in architectures:
         part = out.with_name(out.name + '.' + architecture)
-        run('clang++' if any(str(s).endswith(('.cpp', '.mm')) for s in sources) else 'clang', '-target', architecture + '-apple-ios16.0-macabi',
+        run('clang++' if any(str(s).endswith(('.cpp', '.mm')) for s in sources) else 'clang', '-target', architecture + '-apple-ios15.0-macabi',
             '-isysroot', sdk, '-mcpu=' + {'arm64': 'apple-a9', 'arm64e': 'apple-a12'}[architecture], '-fobjc-arc', *sources, *FLAGS, *flags, '-o', part)
         target_platform(part, device=True)
         run('strip', '-x', part)
